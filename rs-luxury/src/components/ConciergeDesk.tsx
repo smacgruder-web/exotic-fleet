@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Lead, LeadStatus } from "@/lib/types";
 
 const statuses: LeadStatus[] = [
@@ -17,9 +17,13 @@ export function ConciergeDesk() {
   const [storage, setStorage] = useState("json");
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const refreshSeq = useRef(0);
+  const updateFailSeq = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     setLoading(true);
     try {
       const res = await fetch("/api/leads");
@@ -27,15 +31,19 @@ export function ConciergeDesk() {
         throw new Error("failed");
       }
       const data = await res.json();
+      if (seq !== refreshSeq.current) return;
       setLeads(data.leads ?? []);
       setStorage(data.storage ?? "json");
-      setError(null);
+      setLoadError(null);
     } catch {
-      setError(
+      if (seq !== refreshSeq.current) return;
+      setLoadError(
         "Could not load leads. The pipeline is unavailable right now. Refresh to try again.",
       );
     } finally {
-      setLoading(false);
+      if (seq === refreshSeq.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -44,7 +52,7 @@ export function ConciergeDesk() {
   }, [refresh]);
 
   async function patch(id: string, body: { status?: LeadStatus; note?: string }) {
-    setError(null);
+    const failMark = updateFailSeq.current;
     try {
       const res = await fetch(`/api/leads/${id}`, {
         method: "PATCH",
@@ -55,9 +63,13 @@ export function ConciergeDesk() {
         throw new Error("failed");
       }
       setNoteDrafts((d) => ({ ...d, [id]: "" }));
+      if (updateFailSeq.current === failMark) {
+        setUpdateError(null);
+      }
       await refresh();
     } catch {
-      setError(
+      updateFailSeq.current += 1;
+      setUpdateError(
         "Could not update this lead. The status or note was not saved. Try again.",
       );
     }
@@ -84,15 +96,20 @@ export function ConciergeDesk() {
         </button>
       </div>
 
-      {error && (
+      {loadError && (
         <p role="alert" className="text-sm text-signal">
-          {error}
+          {loadError}
+        </p>
+      )}
+      {updateError && (
+        <p role="alert" className="text-sm text-signal">
+          {updateError}
         </p>
       )}
 
       {loading ? (
         <p className="text-sm text-mist-muted">Loading leads…</p>
-      ) : leads.length === 0 && !error ? (
+      ) : leads.length === 0 && !loadError ? (
         <p className="border border-dashed border-ink-line p-8 text-sm text-mist-muted">
           No leads yet. Submit the intake form on /book to seed the pipeline.
         </p>
